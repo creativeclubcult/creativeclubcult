@@ -11,6 +11,8 @@
   var SB_URL = DEV ? 'https://jvhhcehzhgpcphtpynnx.supabase.co' : 'https://zneckeqsvwbavqxpolri.supabase.co';
   var SB_KEY = DEV ? 'sb_publishable_4h3nPS3LkYpy8xOe2vEM_A_y9ffqKEY' : 'sb_publishable_-h0k4-TWYPa03dqcdAg4Eg_53_s0dFU';
   var COLS = 'id,slug,title,client,year,services,industries,services_custom,industries_custom,summary,brief,approach,outcome,cover_path,cover_alt,cover_w,cover_h,'
+    // a page photo of its own, and where each photo sits in its frame (20261129_portfolio_page_photo)
+    + 'page_path,page_w,page_h,cover_x,cover_y,page_x,page_y,phone_x,phone_y,'
     + 'gallery,video_url,video_path,video_poster_path,video_w,video_h,credits,seo_title,seo_description,featured,sort_order,published_at,status';
   var SERVICES = { 'creative-direction': 'Creative Direction', branding: 'Branding', 'visual-identity': 'Visual Identity',
     campaign: 'Campaign', photography: 'Photography', film: 'Film', motion: 'Motion', illustration: 'Illustration',
@@ -50,6 +52,8 @@
   var services = function (p) { return (p.services || []).map(function (k) { return SERVICES[k] || k; }).concat(own(p, 'services')); };
   var tagLine = function (p) { return services(p).slice(0, 3).join(' · '); };
   var href = function (p) { return 'work/view.html?p=' + encodeURIComponent(p.slug); };
+  // where a photo sits in its frame, as set in the admin (0 to 100 each way); null when it was never moved
+  var pos = function (x, y) { return x == null || y == null ? null : (+x) + '% ' + (+y) + '%'; };
   // featured first, then the order set in the admin, newest first
   var byOrder = function (a, b) {
     return (b.featured - a.featured) || (a.sort_order - b.sort_order) || String(b.published_at).localeCompare(String(a.published_at));
@@ -73,11 +77,13 @@
   // Projects, with every column above. A database from before a migration (or after its rollback) can't give some of
   // them, and the whole query fails: 42703 when a column isn't there, 42501 when it is there but the public may not read
   // it (the rollback of 20261112_portfolio_categories keeps its two columns). The query is then asked again without the
-  // services and industries of your own, and then also without the uploaded film's columns, so a site release that runs
+  // page photo and the photos' positions, then without the services and industries of your own, and then also
+  // without the uploaded film's columns, so a site release that runs
   // ahead of the database still shows every project with what that database holds. Any other failure, and a failed
   // last try, still fails as before.
   var without = function (cols, re) { return cols.split(',').filter(function (c) { return !re.test(c); }).join(','); };
-  var TRIES = [COLS, without(COLS, /_custom$/), without(without(COLS, /_custom$/), /^video_(path|poster_path|w|h)$/)];
+  var OLD = without(COLS, /^(page_(path|w|h|x|y)|cover_[xy]|phone_[xy])$/);
+  var TRIES = [COLS, OLD, without(OLD, /_custom$/), without(without(OLD, /_custom$/), /^video_(path|poster_path|w|h)$/)];
   function items(query, token) {
     var go = function (i) {
       return get('/rest/v1/portfolio_items?select=' + TRIES[i] + query, token).catch(function (e) {
@@ -106,6 +112,8 @@
         var media = el('div', 'media'), img = el('img');
         img.src = publicUrl(p.cover_path); img.alt = p.cover_alt || ''; img.loading = 'lazy';
         if (p.cover_w) { img.width = p.cover_w; img.height = p.cover_h; }
+        var put = pos(p.cover_x, p.cover_y);
+        if (put) img.style.objectPosition = put;
         media.appendChild(img);
         var meta = el('div', 'meta');
         meta.appendChild(el('h3', null, p.title));
@@ -217,8 +225,14 @@
     }
 
     var hero = story.querySelector('[data-pf-hero]');
-    hero.src = src(p.cover_path);
-    if (p.cover_w) { hero.width = p.cover_w; hero.height = p.cover_h; }
+    // the page photo, or the Work thumbnail when the project has none; each sits where the admin put it, on wide
+    // screens and on upright ones (styles.css reads the two)
+    var paged = !!p.page_path;
+    hero.src = src(paged ? p.page_path : p.cover_path);
+    if (paged ? p.page_w : p.cover_w) { hero.width = paged ? p.page_w : p.cover_w; hero.height = paged ? p.page_h : p.cover_h; }
+    var wide = pos(p.page_x, p.page_y), tall = pos(p.phone_x, p.phone_y);
+    if (wide) hero.style.setProperty('--pf-at', wide);
+    if (tall) hero.style.setProperty('--pf-at-tall', tall);
     story.querySelector('[data-pf-title]').textContent = p.title;
     story.querySelector('[data-pf-tags]').textContent = tagLine(p);
     story.querySelector('[data-pf-year]').textContent = p.year || '';
@@ -329,7 +343,7 @@
         return map;
       });
     };
-    var paths = [p.cover_path, p.video_poster_path].concat((p.gallery || []).map(function (g) { return g.path; })).filter(Boolean);
+    var paths = [p.cover_path, p.page_path, p.video_poster_path].concat((p.gallery || []).map(function (g) { return g.path; })).filter(Boolean);
     return Promise.all([sign('portfolio-drafts', paths, 600), p.video_path ? sign('portfolio-video-drafts', [p.video_path], 3600) : {}]).then(function (maps) {
       render(p, function (path) { return maps[0][path] || publicUrl(path); }, function (path) { return maps[1][path] || videoUrl(path); });
       neighbours(res[1], p);

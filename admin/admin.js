@@ -515,8 +515,8 @@
   // (player.vimeo.com/video/<id>?h=<hash>). The database checks the same pattern.
   var VIDEO_RE = /^https:\/\/((www\.)?(youtube\.com\/watch\?v=[A-Za-z0-9_-]{6,20}|youtu\.be\/[A-Za-z0-9_-]{6,20}|vimeo\.com\/[0-9]{4,12}(\/[0-9a-f]{6,20})?)|player\.vimeo\.com\/video\/[0-9]{4,12})([?&#][A-Za-z0-9_=&.%-]*)?$/;
   var slugify = function (t) { return (t || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, ''); };
-  // every file an item uses: its cover, the gallery, and an uploaded film with its poster
-  var pathsOf = function (it) { return [it.cover_path].concat((it.gallery || []).map(function (g) { return g.path; }), [it.video_path, it.video_poster_path]).filter(Boolean); };
+  // every file an item uses: its Work thumbnail (cover), its page photo, the gallery, and an uploaded film with its poster
+  var pathsOf = function (it) { return [it.cover_path, it.page_path].concat((it.gallery || []).map(function (g) { return g.path; }), [it.video_path, it.video_poster_path]).filter(Boolean); };
   var viewUrl = function (slug, preview) { return '/work/view' + (DEV ? '.html' : '') + '?p=' + encodeURIComponent(slug) + (preview ? '&preview=1' : ''); };
   var uuid = function () {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -1216,6 +1216,7 @@
     var box = h('div', { class: 'pfc-img' }, p.featured ? h('span', { class: 'tags' }, h('span', { class: 'tag lime', text: 'Featured' })) : null);
     // a cover waits for its signed link; without one the card says so at once
     if (p.cover_path) box.setAttribute('data-cover', p.cover_path); else pfCover(box, null);
+    if (p.cover_x != null && p.cover_y != null) box.style.setProperty('--at', p.cover_x + '% ' + p.cover_y + '%');
     return h('a', { class: 'pfc', href: '#portfolio/' + p.id }, box,
       h('div', { class: 'pfc-b' }, h('div', { class: 'pfc-t' }, h('b', { text: p.title }), h('span', { class: 'pill ' + pl[0], text: pl[1] })),
         who ? h('span', { text: who }) : null, h('span', { text: 'Updated ' + pday(p.updated_at) })));
@@ -1248,17 +1249,20 @@
     };
     // with each item's services and industries of your own, for the editor's chips. A database from before
     // 20261112_portfolio_categories answers 42703 (no such column), and the list is asked for again without them.
-    var ask = function (own) {
+    // photo: where the thumbnail sits in its frame (20261129_portfolio_page_photo); a database from before it is asked
+    // again without, the same way
+    var ask = function (own, photo) {
       return sb.from('portfolio_items').select('id, slug, title, client, year, status, featured, sort_order, cover_path, updated_at'
-          + (own ? ', services_custom, industries_custom' : ''), { count: 'exact' })
+          + (photo ? ', cover_x, cover_y' : '') + (own ? ', services_custom, industries_custom' : ''), { count: 'exact' })
         .order('featured', { ascending: false }).order('sort_order').order('updated_at', { ascending: false }).limit(500)
         .then(function (r) {
-          if (own && r.error && r.error.code === '42703') return ask(false);
-          if (!r.error) pf.own = own;
+          if (photo && r.error && r.error.code === '42703') return ask(own, false);
+          if (own && r.error && r.error.code === '42703') return ask(false, false);
+          if (!r.error) { pf.own = own; pf.photo = photo; }
           return r;
         });
     };
-    (pf.listed = ask(pf.own !== false))
+    (pf.listed = ask(pf.own !== false, pf.photo !== false))
       .then(function (r) {
         if (r.error) return bad(r.error);
         if (mine !== pf.turn) return;
@@ -1317,17 +1321,25 @@
     state.services_custom = (state.services_custom || []).slice().sort(byLabel);
     state.industries_custom = (state.industries_custom || []).slice().sort(byLabel);
     var withOwn = saved ? 'services_custom' in saved : pf.own === true;
+    // withPhoto: this database has the page photo and the photos' positions; until then they stay out of a save
+    var withPhoto = saved ? 'page_path' in saved : pf.photo === true;
+    var PHOTO_COLS = ['page_path', 'page_w', 'page_h', 'cover_x', 'cover_y', 'page_x', 'page_y', 'phone_x', 'phone_y'];
     var slugTouched = !isNew;
     var busy = false;
     var lastSaved = JSON.stringify(collectFrom(state));
     if (saved) history.replaceState(null, '', '#portfolio/' + id);
 
+    // a photo's place in its frame: a whole number from 0 to 100, or null when it was never moved
+    function spot(v) { return v == null || isNaN(v) ? null : Math.max(0, Math.min(100, Math.round(+v))); }
     function collectFrom(x) {
       return { slug: x.slug || '', title: x.title || '', client: x.client || null, year: x.year || null, services: x.services || [], industries: x.industries || [],
         // services and industries of your own (20261112_portfolio_categories), as typed
         services_custom: x.services_custom || [], industries_custom: x.industries_custom || [],
         summary: x.summary || null, brief: x.brief || null, approach: x.approach || null, outcome: x.outcome || null,
         cover_path: x.cover_path || null, cover_alt: x.cover_alt || null, cover_w: x.cover_w || null, cover_h: x.cover_h || null,
+        // a page photo of its own, and where each photo sits in its frame, 0 to 100 (20261129_portfolio_page_photo)
+        page_path: x.page_path || null, page_w: x.page_w || null, page_h: x.page_h || null,
+        cover_x: spot(x.cover_x), cover_y: spot(x.cover_y), page_x: spot(x.page_x), page_y: spot(x.page_y), phone_x: spot(x.phone_x), phone_y: spot(x.phone_y),
         gallery: x.gallery || [], video_url: x.video_url || null, credits: x.credits || [], seo_title: x.seo_title || null, seo_description: x.seo_description || null,
         // an uploaded film (20261112_portfolio_video): its draft, its poster and its size in pixels
         video_path: x.video_path || null, video_poster_path: x.video_poster_path || null, video_w: x.video_w || null, video_h: x.video_h || null,
@@ -1553,44 +1565,107 @@
     };
     var pick = function (inp) { return function () { if (!busy && !ro) inp.click(); }; };
 
-    var onCover = function (files) {
-      if (busy || ro) return;
-      var file = files[0], why = photoCheck(file), wait = !why && notReady();
-      if (why) return pfNote(skipNote([[file.name, why]]), true);
-      if (wait) return toast(wait, true);
-      setBusy(true, line(file.name, 0, 1));
-      put(file, 0, 1).then(function (x) {
-        // closed meanwhile: the upload comes off again with the editor's other unsaved files (filmLeft)
-        if (!x || !alive()) return;
-        state.cover_path = x.path; state.cover_w = x.w; state.cover_h = x.h; drawCover();
-        return keepUpload({ draft: 'Cover uploaded. Saved to the draft.', live: 'Cover uploaded. Save to put it on the live page.' }, 'cover')
-          .then(function (msg) { toast(msg); });
-      }).catch(function (e) { pfNote(failNote(file, e), true); }).then(function () { setBusy(false); });
+    // ---- the two photos: the Work thumbnail (cover_*) and the page photo (page_*) ----
+    // which: 'cover' or 'page'. A new photo starts in the middle of its frames again.
+    var onPhoto = function (which) {
+      return function (files) {
+        if (busy || ro) return;
+        var file = files[0], why = photoCheck(file), wait = !why && notReady();
+        if (why) return pfNote(skipNote([[file.name, why]]), true);
+        if (wait) return toast(wait, true);
+        var name = which === 'cover' ? 'Work thumbnail' : 'Page photo';
+        setBusy(true, line(file.name, 0, 1));
+        put(file, 0, 1).then(function (x) {
+          // closed meanwhile: the upload comes off again with the editor's other unsaved files (filmLeft)
+          if (!x || !alive()) return;
+          state[which + '_path'] = x.path; state[which + '_w'] = x.w; state[which + '_h'] = x.h;
+          if (which === 'cover') { state.cover_x = state.cover_y = null; if (!state.page_path) state.page_x = state.page_y = state.phone_x = state.phone_y = null; }
+          else state.page_x = state.page_y = state.phone_x = state.phone_y = null;
+          drawPhotos();
+          return keepUpload({ draft: name + ' uploaded. Saved to the draft.', live: name + ' uploaded. Save to put it on the live page.' }, which === 'cover' ? 'thumbnail' : 'page photo')
+            .then(function (msg) { toast(msg); });
+        }).catch(function (e) { pfNote(failNote(file, e), true); }).then(function () { setBusy(false); });
+      };
     };
-    var coverFile = fileInput(false, onCover), coverBox = h('div', {});
-    var coverBtn = ro ? null : h('button', { class: 'btn sm', type: 'button', onclick: pick(coverFile) }, icon('image', 's'), 'Replace cover');
-    // tried: the signed link has been asked for, so a cover without one couldn't be loaded
-    function drawCover(tried) {
-      coverBox.innerHTML = '';
-      var box;
-      if (state.cover_path) {
-        box = h('div', { class: 'pfc-img' });
-        if (tried || thumbCache[state.cover_path]) pfCover(box, state.cover_path);
-      } else if (ro) {
-        box = h('div', { class: 'pfc-img' }); pfCover(box, null);
-      } else {
+    var coverFile = fileInput(false, onPhoto('cover')), pageFile = fileInput(false, onPhoto('page'));
+    var coverBtn = ro ? null : h('button', { class: 'btn sm', type: 'button', onclick: pick(coverFile) }, 'Replace');
+    var pageBtn = ro ? null : h('button', { class: 'btn sm', type: 'button', onclick: pick(pageFile) });
+    // without its own photo the page goes back to the Work thumbnail; the file leaves storage with the next save
+    var pageOff = ro ? null : h('button', { class: 'btn sm quiet', type: 'button', onclick: function () {
+      if (busy) return;
+      state.page_path = state.page_w = state.page_h = state.page_x = state.page_y = state.phone_x = state.phone_y = null;
+      drawPhotos(true); dirtyCheck();
+    } }, 'Remove');
+    var coverBox = h('div', { class: 'pf-shots one' }), pageBox = h('div', { class: 'pf-shots two' });
+    // One frame: the photo as that place on the website crops it. Dragging (or the arrow keys) moves the photo inside
+    // it; kx, ky: where the place is kept, dx, dy: where the website puts a photo that was never moved. page: the
+    // project page's photo stands 118% tall for its drift, and the frame shows the part seen on arrival.
+    function shot(label, cls, path, kx, ky, dx, dy, tried) {
+      var url = path && thumbCache[path];
+      var fr = h('div', { class: 'pf-frame ' + cls });
+      var wrap = h('div', { class: 'pf-shot' }, h('span', { class: 'pf-shot-l', text: label }), fr);
+      if (!url) {
+        fr.classList.add('ph');
+        fr.appendChild(h('span', { text: !path ? 'No photo yet' : tried ? 'The photo couldn’t be loaded' : '' }));
+        return wrap;
+      }
+      var img = h('img', { src: url, alt: '', decoding: 'async', draggable: 'false' });
+      var x = state[kx] == null ? dx : state[kx], y = state[ky] == null ? dy : state[ky], on = null;
+      var show = function () { img.style.objectPosition = x + '% ' + y + '%'; };
+      var keep = function () { state[kx] = spot(x); state[ky] = spot(y); dirtyCheck(); };
+      var lim = function (v) { return Math.max(0, Math.min(100, v)); };
+      show(); fr.appendChild(img);
+      img.addEventListener('error', function () { img.remove(); fr.classList.add('ph'); fr.appendChild(h('span', { text: 'The photo couldn’t be loaded' })); }, { once: true });
+      if (ro) return wrap;
+      fr.tabIndex = 0;
+      fr.setAttribute('role', 'group');
+      fr.setAttribute('aria-label', label + ': drag the photo, or use the arrow keys, to choose the part that shows');
+      fr.addEventListener('pointerdown', function (e) {
+        if (busy || !img.naturalWidth) return;
+        on = { px: e.clientX, py: e.clientY, x: x, y: y };
+        try { fr.setPointerCapture(e.pointerId); } catch (err) {}
+        e.preventDefault(); fr.focus({ preventScroll: true });
+      });
+      fr.addEventListener('pointermove', function (e) {
+        if (!on) return;
+        // how far the photo, scaled to cover its box, hangs over each way: a drag across that takes it from 0 to 100
+        var r = img.getBoundingClientRect(), k = Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight);
+        var ox = img.naturalWidth * k - r.width, oy = img.naturalHeight * k - r.height;
+        if (ox > 0.5) x = lim(on.x - (e.clientX - on.px) / ox * 100);
+        if (oy > 0.5) y = lim(on.y - (e.clientY - on.py) / oy * 100);
+        show();
+      });
+      var drop = function () { if (!on) return; var moved = on.x !== x || on.y !== y; on = null; if (moved) keep(); };
+      fr.addEventListener('pointerup', drop); fr.addEventListener('pointercancel', drop);
+      fr.addEventListener('keydown', function (e) {
+        var d = { ArrowUp: [0, -2], ArrowDown: [0, 2], ArrowLeft: [-2, 0], ArrowRight: [2, 0] }[e.key];
+        if (!d || busy) return;
+        e.preventDefault(); x = lim(x + d[0]); y = lim(y + d[1]); show(); keep();
+      });
+      return wrap;
+    }
+    // tried: the signed links have been asked for, so a photo without one couldn't be loaded
+    function drawPhotos(tried) {
+      coverBox.innerHTML = ''; pageBox.innerHTML = '';
+      if (state.cover_path || ro) coverBox.appendChild(shot('Work card', 'card', state.cover_path, 'cover_x', 'cover_y', 50, 42, tried));
+      else {
         // a picture can also be dropped on it
-        box = h('button', { class: 'drop', type: 'button', onclick: pick(coverFile) }, icon('image'), 'Add a cover');
+        var box = h('button', { class: 'drop', type: 'button', onclick: pick(coverFile) }, icon('image'), 'Add a thumbnail');
         box.addEventListener('dragover', function (e) { e.preventDefault(); box.classList.add('is-over'); });
         box.addEventListener('dragleave', function () { box.classList.remove('is-over'); });
         box.addEventListener('drop', function (e) {
           e.preventDefault(); box.classList.remove('is-over');
           var files = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []);
-          if (files.length && !busy) onCover(files);
+          if (files.length && !busy) onPhoto('cover')(files);
         });
+        coverBox.appendChild(box);
       }
-      coverBox.appendChild(box);
+      var src = state.page_path || state.cover_path;
+      pageBox.appendChild(shot('On computers', 'wide', src, 'page_x', 'page_y', 50, 50, tried));
+      pageBox.appendChild(shot('On phones', 'tall', src, 'phone_x', 'phone_y', 50, 50, tried));
       if (coverBtn) coverBtn.hidden = !state.cover_path;
+      if (pageBtn) { pageBtn.textContent = state.page_path ? 'Replace' : 'Add a page photo'; pageBtn.hidden = !withPhoto; }
+      if (pageOff) pageOff.hidden = !state.page_path;
     }
 
     // the rows of the gallery and the credits move up and down, and come out, with these; moved(j), when given, hears
@@ -2264,8 +2339,8 @@
     function missingForPublish() {
       var x = collect(), miss = [];
       if (!x.summary) miss.push('short description');
-      if (!x.cover_path) miss.push('cover image');
-      if (!x.cover_alt) miss.push('cover alt text');
+      if (!x.cover_path) miss.push('Work thumbnail');
+      if (!x.cover_alt) miss.push('alt text for the Work thumbnail');
       if (!x.year) miss.push('year');
       // the Work page files every project under a service from the fixed list (the database asks the same)
       if (!x.services.length) miss.push(x.services_custom.length ? 'a service from the list' : 'at least one service');
@@ -2293,6 +2368,7 @@
       var sent = JSON.stringify(collect()), row = JSON.parse(sent), before = saved ? pathsOf(saved) : [];
       // a database without services and industries of your own gets the row without them
       if (!withOwn) { delete row.services_custom; delete row.industries_custom; }
+      if (!withPhoto) PHOTO_COLS.forEach(function (k) { delete row[k]; });
       var go = function () {
         var live = isLive(), copied = [], late = '';
         var add = live ? pathsOf(row).filter(function (p) { return before.indexOf(p) < 0; }) : [];
@@ -2429,7 +2505,7 @@
     }
     function setBusy(on, text) {
       busy = on;
-      [bSave, bPreview, bPublish, bUnpublish, bArchive, coverBtn, galBtn, galAuto, addCredit, filmBtn, posterBtn, replaceBtn, removeBtn, svc.add, ind.add].forEach(function (b) { if (b) b.disabled = on; });
+      [bSave, bPreview, bPublish, bUnpublish, bArchive, coverBtn, pageBtn, pageOff, galBtn, galAuto, addCredit, filmBtn, posterBtn, replaceBtn, removeBtn, svc.add, ind.add].forEach(function (b) { if (b) b.disabled = on; });
       if (on) stateText.textContent = text || 'Working…'; else refreshUi();
       // the editor closed while something ran: what the film left behind comes off now
       if (!on && film.left) filmLeft();
@@ -2456,10 +2532,18 @@
       E.dsec('Story', null, counted('Short description', f.summary, 300),
         h('label', { class: 'f' }, 'Brief', f.brief), h('label', { class: 'f' }, 'Approach', f.approach), h('label', { class: 'f' }, 'Outcome', f.outcome),
         h('p', { class: 'help', text: 'Brief, approach and outcome become the paragraphs on the project page. A blank line starts a new paragraph.' })),
-      E.dsec('Cover image', null, h('div', { class: 'cover' }, coverBox, h('div', { class: 'fstack' },
-        h('label', { class: 'f' }, 'Alt text', f.cover_alt),
-        ro ? null : h('p', { class: 'help', text: 'JPG, PNG, WebP or AVIF, up to ' + MAX_MB + ' MB. Cropped to 3:4 on the Work card.' }),
-        coverBtn ? h('div', {}, coverBtn) : null)), coverFile),
+      E.dsec('Photos on the site', null,
+        ro ? null : h('p', { class: 'help', text: 'Each frame is what visitors see. Drag a photo inside its frame to choose the part that stays in view.' }),
+        h('div', { class: 'pf-photos' },
+          h('div', { class: 'pf-slot' },
+            h('div', { class: 'pf-slot-hd' }, h('div', {}, h('b', { text: 'Work thumbnail' }), h('span', { text: 'The card on the Work page' })), coverBtn),
+            coverBox),
+          h('div', { class: 'pf-slot' },
+            h('div', { class: 'pf-slot-hd' }, h('div', {}, h('b', { text: 'Page photo' }), h('span', { text: 'The opening photo of the project page' })), pageOff, pageBtn),
+            pageBox)),
+        h('label', { class: 'f' }, 'Alt text for the Work thumbnail', f.cover_alt),
+        ro ? null : h('p', { class: 'help', text: 'Without a page photo, the page uses the Work thumbnail. Best sizes: thumbnail 1920 × 2560 px (3:4, upright), page photo 2560 × 1440 px (16:9, wide). JPG, PNG, WebP or AVIF, up to ' + MAX_MB + ' MB.' }),
+        coverFile, pageFile),
       galSec,
       filmSec,
       E.dsec('Credits', addCredit, crList, crNone),
@@ -2477,8 +2561,8 @@
     // the editor closed, or another opened in its place (see filmLeft)
     var closed = new MutationObserver(function () { if (!alive()) { closed.disconnect(); filmLeft(); } });
     closed.observe(drawerBody, { childList: true });
-    drawCover(); drawGallery(); drawCredits(); drawFilm(); refreshUi();
-    if (state.cover_path) signed([state.cover_path]).then(function () { drawCover(true); }, function () { drawCover(true); });
+    drawPhotos(); drawGallery(); drawCredits(); drawFilm(); refreshUi();
+    if (state.cover_path || state.page_path) signed([state.cover_path, state.page_path]).then(function () { drawPhotos(true); }, function () { drawPhotos(true); });
     if (isNew) f.title.focus();
   }
 

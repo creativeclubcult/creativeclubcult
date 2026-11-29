@@ -770,7 +770,8 @@ html.has-smoother:not(.is-native-scroll) .jl-side, html.has-smoother:not(.is-nat
   height: 100svh; margin-bottom: -100svh; overflow: hidden;
 }
 html.has-smoother:not(.is-native-scroll) .pstory-bg { position: relative; } /* pinned by ScrollTrigger instead (scrolling natively, the sticky holds it) */
-.pstory-bg img { width: 100%; height: 118%; object-fit: cover; object-position: 50% 50%; } /* room for the parallax drift */
+.pstory-bg img { width: 100%; height: 118%; object-fit: cover; object-position: var(--pf-at, 50% 50%); } /* room for the parallax drift; --pf-at: where the admin put the photo */
+@media (orientation: portrait) { .pstory-bg img { object-position: var(--pf-at-tall, 50% 50%); } }
 html.has-smoother:not(.is-native-scroll) .pstory-bg img { will-change: transform; }
 .pstory-shade { position: absolute; inset: 0; z-index: 1; background: #000; opacity: 0; pointer-events: none; }
 .pstory-bg::after {
